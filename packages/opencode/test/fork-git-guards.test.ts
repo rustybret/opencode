@@ -4,8 +4,12 @@ import path from "node:path"
 import { fixture, hooks, script, type Fixture } from "./fork-git-guards.fixture"
 
 let f: Fixture
-beforeEach(() => { f = fixture() })
-afterEach(() => { f.cleanup() })
+beforeEach(() => {
+  f = fixture()
+})
+afterEach(() => {
+  f.cleanup()
+})
 
 test("installs idempotently with pinned local policy and no ref changes", () => {
   // Given stale pull and IDE settings and Husky's normal hooksPath.
@@ -65,9 +69,12 @@ for (const operation of ["commit", "update", "delete", "rewind", "missing"] as c
     const before = f.git(["rev-parse", "opencode-mirror"])
     if (operation === "commit") f.git(["checkout", "opencode-mirror"])
     // When a prohibited mutation is attempted through real Git.
-    const args = operation === "commit" ? ["commit", "--allow-empty", "-m", "forbidden"]
-      : operation === "delete" ? ["update-ref", "-d", "refs/heads/opencode-mirror"]
-      : ["update-ref", "refs/heads/opencode-mirror", operation === "rewind" ? f.base : f.fork]
+    const args =
+      operation === "commit"
+        ? ["commit", "--allow-empty", "-m", "forbidden"]
+        : operation === "delete"
+          ? ["update-ref", "-d", "refs/heads/opencode-mirror"]
+          : ["update-ref", "refs/heads/opencode-mirror", operation === "rewind" ? f.base : f.fork]
     const result = f.run(f.repo, ["git", ...args])
     // Then Git vetoes it and retains the exact branch tip.
     expect(result.code, result.err).not.toBe(0)
@@ -80,7 +87,13 @@ test("permits upstream fast-forward including fetch updating both refs in one tr
   // Given upstream/v1 still points at base locally.
   f.install()
   // When direct local fetch atomically updates tracking and mirror tips.
-  f.git(["fetch", "--atomic", "upstream", "refs/heads/v1:refs/heads/opencode-mirror", "+refs/heads/v1:refs/remotes/upstream/v1"])
+  f.git([
+    "fetch",
+    "--atomic",
+    "upstream",
+    "refs/heads/v1:refs/heads/opencode-mirror",
+    "+refs/heads/v1:refs/remotes/upstream/v1",
+  ])
   // Then both tips are the new upstream commit.
   expect(f.git(["rev-parse", "opencode-mirror"])).toBe(f.next)
   expect(f.git(["rev-parse", "upstream/v1"])).toBe(f.next)
@@ -102,7 +115,8 @@ for (const branch of ["fork/local", "opencode-mirror"]) {
       expect(result.err).toContain("fork-git-guards:")
       expect(f.git(["symbolic-ref", "HEAD"])).toBe(head)
       expect(f.git(["rev-parse", branch])).toBe(before)
-      for (const name of ["rebase-merge", "rebase-apply"]) expect(existsSync(path.join(f.repo, ".git", name))).toBe(false)
+      for (const name of ["rebase-merge", "rebase-apply"])
+        expect(existsSync(path.join(f.repo, ".git", name))).toBe(false)
     })
   }
 }

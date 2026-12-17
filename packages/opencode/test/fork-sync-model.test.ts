@@ -18,6 +18,10 @@ const CONTRIBUTING_DOC = join(REPO_ROOT, "CONTRIBUTING.md")
 const README_DOC = join(REPO_ROOT, "README.md")
 const WORKFLOWS_DIR = join(REPO_ROOT, ".github/workflows")
 
+// (keep-deleted .github/workflows/*), so anything else here means a sync
+// restored one.
+const FORK_OWNED_WORKFLOWS = new Set(["release.yml", "smoke.yml"])
+
 // Command tokens that must never appear in executable sync surface.
 const FORBIDDEN_TOKENS: Array<{ token: RegExp; why: string }> = [
   { token: /\bgit\s+rebase\b/, why: "rebase-based sync is banned (rewrites published history)" },
@@ -150,10 +154,10 @@ describe("#given the fork sync model", () => {
     }
   })
 
-  test("no GitHub Actions workflows exist in .github/workflows/ (fork runs no GHA jobs)", () => {
+  test("only fork-owned GitHub Actions workflows exist in .github/workflows/", () => {
     if (!existsSync(WORKFLOWS_DIR)) return
     const files = readdirSync(WORKFLOWS_DIR).filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"))
-    expect(files).toEqual([])
+    expect(files.filter((f) => !FORK_OWNED_WORKFLOWS.has(f))).toEqual([])
   })
 
   test("exclusion manifest parses and covers all standing fork deletions", () => {

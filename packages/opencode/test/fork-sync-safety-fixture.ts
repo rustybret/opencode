@@ -1,5 +1,14 @@
 import { expect } from "bun:test"
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { join, resolve } from "node:path"
 
 const root = resolve(import.meta.dir, "../../..")
@@ -48,7 +57,12 @@ export function fixture() {
   }
   git("init", "-b", "v1")
   mkdirSync(join(repo, "script"))
-  for (const file of ["fork-sync.sh", "fork-sync-exclusions", "fork-sync-merge-package-json.ts", "fork-git-guards.sh"]) {
+  for (const file of [
+    "fork-sync.sh",
+    "fork-sync-exclusions",
+    "fork-sync-merge-package-json.ts",
+    "fork-git-guards.sh",
+  ]) {
     if (existsSync(join(root, "script", file))) copyFileSync(join(root, "script", file), join(repo, "script", file))
   }
   writeFileSync(join(repo, ".gitignore"), "linked/\n")
@@ -82,7 +96,10 @@ export function fixture() {
       timeout: 20_000,
     })
     if (process.env.FORK_SYNC_SAFETY_EVIDENCE) {
-      appendFileSync(process.env.FORK_SYNC_SAFETY_EVIDENCE, `\nfixture=${dir} args=${args.join(" ")} exit=${result.exitCode}\n${result.stdout}\n${result.stderr}\n`)
+      appendFileSync(
+        process.env.FORK_SYNC_SAFETY_EVIDENCE,
+        `\nfixture=${dir} args=${args.join(" ")} exit=${result.exitCode}\n${result.stdout}\n${result.stderr}\n`,
+      )
     }
     return result
   }
@@ -102,6 +119,7 @@ export function fixture() {
 export function cleanup() {
   for (const dir of fixtures.splice(0)) {
     rmSync(dir, { recursive: true, force: true })
-    if (process.env.FORK_SYNC_SAFETY_EVIDENCE) appendFileSync(process.env.FORK_SYNC_SAFETY_EVIDENCE, `teardown=${dir} removed\n`)
+    if (process.env.FORK_SYNC_SAFETY_EVIDENCE)
+      appendFileSync(process.env.FORK_SYNC_SAFETY_EVIDENCE, `teardown=${dir} removed\n`)
   }
 }

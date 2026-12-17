@@ -23,7 +23,12 @@ test("syncs only v1 by default, resolves actual keep-deleted conflict, and prese
   expect(f.git("symbolic-ref", "--short", "HEAD")).toBe("fork/local")
 })
 
-for (const args of [["upstream", "dev"], ["upstream", "v2"], ["origin", "v1"], ["upstream", "v1", "extra"]]) {
+for (const args of [
+  ["upstream", "dev"],
+  ["upstream", "v2"],
+  ["origin", "v1"],
+  ["upstream", "v1", "extra"],
+]) {
   test(`rejects disallowed arguments ${args.join(" ")} before mutations`, () => {
     const f = fixture()
     const before = f.state()
@@ -46,7 +51,16 @@ for (const branch of ["dev", "opencode-mirror", "detached", "unborn"]) {
   })
 }
 
-for (const marker of ["rebase-merge", "rebase-apply", "sequencer", "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "MERGE_HEAD"]) {
+for (const marker of [
+  "rebase-merge",
+  "rebase-apply",
+  "sequencer",
+  "REBASE_HEAD",
+  "CHERRY_PICK_HEAD",
+  "REVERT_HEAD",
+  "BISECT_LOG",
+  "MERGE_HEAD",
+]) {
   test(`preserves existing ${marker} operation before fetch or installer`, () => {
     const f = fixture()
     const path = f.git("rev-parse", "--git-path", marker)
@@ -164,7 +178,9 @@ for (const fail of [true, false]) {
     writeFileSync(join(bin, "bun"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> '${calls}'\nexit ${fail ? 23 : 0}\n`)
     chmodSync(join(bin, "bun"), 0o755)
     const before = f.git("ls-remote", "origin")
-    const result = f.sync([], { env: { PATH: `${bin}:${process.env.PATH}`, FORK_SYNC_SKIP_VERIFY: "0", FORK_SYNC_NO_PUSH: "0" } })
+    const result = f.sync([], {
+      env: { PATH: `${bin}:${process.env.PATH}`, FORK_SYNC_SKIP_VERIFY: "0", FORK_SYNC_NO_PUSH: "0" },
+    })
     expect(result.exitCode, result.stderr.toString()).toBe(fail ? 23 : 0)
     expect(readFileSync(calls, "utf8")).toContain("turbo typecheck")
     if (fail) expect(f.git("ls-remote", "origin")).toBe(before)

@@ -4,8 +4,12 @@ import path from "node:path"
 import { fixture, script, type Fixture } from "./fork-git-guards.fixture"
 
 let f: Fixture
-beforeEach(() => { f = fixture() })
-afterEach(() => { f.cleanup() })
+beforeEach(() => {
+  f = fixture()
+})
+afterEach(() => {
+  f.cleanup()
+})
 
 for (const foreign of ["path", "hook", "guard", "symlink-path", "masked-global-path"]) {
   test(`preserves foreign ${foreign} without partial config or hook installation`, () => {
@@ -29,7 +33,8 @@ for (const foreign of ["path", "hook", "guard", "symlink-path", "masked-global-p
     expect(readFileSync(path.join(f.repo, ".git/config"), "utf8")).toBe(config)
     expect(existsSync(path.join(f.repo, ".git/hooks/reference-transaction"))).toBe(false)
     if (foreign === "hook") expect(readFileSync(hook, "utf8")).toBe("#!/bin/sh\nexit 23\n")
-    if (foreign === "masked-global-path") expect(readFileSync(f.env.GIT_CONFIG_GLOBAL, "utf8")).toBe("[core]\n\thooksPath = foreign-hooks\n")
+    if (foreign === "masked-global-path")
+      expect(readFileSync(f.env.GIT_CONFIG_GLOBAL, "utf8")).toBe("[core]\n\thooksPath = foreign-hooks\n")
   })
 }
 
@@ -52,7 +57,11 @@ test("uses the actual old mirror tip when transaction old value is zero", () => 
   f.git(["fetch", "upstream"])
   f.git(["update-ref", "refs/heads/opencode-mirror", f.next])
   // When a transaction attempts an unconditional rewind (old oid is zeros).
-  const result = f.run(f.repo, ["git", "update-ref", "--stdin"], `start\nupdate refs/heads/opencode-mirror ${f.base}\nprepare\ncommit\n`)
+  const result = f.run(
+    f.repo,
+    ["git", "update-ref", "--stdin"],
+    `start\nupdate refs/heads/opencode-mirror ${f.base}\nprepare\ncommit\n`,
+  )
   // Then fallback to the actual ref prevents bypassing the FF requirement.
   expect(result.code, result.err).not.toBe(0)
   expect(f.git(["rev-parse", "opencode-mirror"])).toBe(f.next)

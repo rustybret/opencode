@@ -5,9 +5,21 @@ import path from "node:path"
 export const root = path.resolve(import.meta.dir, "../../..")
 export const script = path.join(root, "script/fork-git-guards.sh")
 export const hooks = [
-  "pre-commit", "pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-commit",
-  "applypatch-msg", "pre-applypatch", "post-applypatch", "pre-rebase", "post-rewrite",
-  "post-checkout", "post-merge", "pre-push", "pre-auto-gc", "reference-transaction",
+  "pre-commit",
+  "pre-merge-commit",
+  "prepare-commit-msg",
+  "commit-msg",
+  "post-commit",
+  "applypatch-msg",
+  "pre-applypatch",
+  "post-applypatch",
+  "pre-rebase",
+  "post-rewrite",
+  "post-checkout",
+  "post-merge",
+  "pre-push",
+  "pre-auto-gc",
+  "reference-transaction",
 ] as const
 
 export function fixture() {
@@ -40,7 +52,10 @@ export function fixture() {
     const result = Bun.spawnSync(args, { cwd, env, stdin: input === undefined ? "ignore" : Buffer.from(input) })
     const output = { code: result.exitCode, out: result.stdout.toString().trim(), err: result.stderr.toString().trim() }
     if (process.env.FORK_GUARD_LOG) {
-      appendFileSync(process.env.FORK_GUARD_LOG, `${cwd}: ${args[0] === "git" ? "GIT_MASTER=1 " : ""}${args.join(" ")}\n${input ?? ""}\nexit=${output.code}\n${output.out}\n${output.err}\n`)
+      appendFileSync(
+        process.env.FORK_GUARD_LOG,
+        `${cwd}: ${args[0] === "git" ? "GIT_MASTER=1 " : ""}${args.join(" ")}\n${input ?? ""}\nexit=${output.code}\n${output.out}\n${output.err}\n`,
+      )
     }
     return output
   }
@@ -71,7 +86,17 @@ export function fixture() {
     expect(result.code, result.err).toBe(0)
   }
   return {
-    dir, repo, seed, bare, base, fork, next, env, run, git, install,
+    dir,
+    repo,
+    seed,
+    bare,
+    base,
+    fork,
+    next,
+    env,
+    run,
+    git,
+    install,
     hook(name: string, body: string) {
       const file = path.join(repo, ".husky/_", name)
       mkdirSync(path.dirname(file), { recursive: true })

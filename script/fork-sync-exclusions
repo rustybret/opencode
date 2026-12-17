@@ -26,13 +26,17 @@
 # path the fork actually keeps.
 
 # --- Upstream ops/workflow machinery: never restored (commit e11e21e69c).
-# --- The fork runs no GitHub-hosted jobs; CI belongs to cloudhome.
+# --- CI runs on Cloudhome; upstream's GitHub-hosted jobs are never restored.
+# --- This sweep only prunes files the merge introduces from upstream, so a
+# --- fork-local workflow committed on fork/local survives a sync.
 keep-deleted: .github/CODEOWNERS
 keep-deleted: .github/TEAM_MEMBERS
 keep-deleted: .github/actions/*
 keep-deleted: .github/publish-python-sdk.yml
 keep-deleted: .github/pull_request_template.md
 keep-deleted: .github/workflows/*
+keep-deleted: .github/nix-hashes/*
+keep-deleted: .github/release/*
 
 # --- Upstream-only documentation & locale READMEs removed by fork.
 keep-deleted: README.ar.md
