@@ -1728,6 +1728,126 @@ const scenarios: Scenario[] = [
       "status",
     ),
   http.protected
+    .get("/ucs/capabilities", "ucs.capabilities")
+    .json(200, (body) => {
+      object(body)
+      check(body.schemaVersion === 1, "ucs capabilities should declare schema version 1")
+      check(body.host === "opencode", "ucs capabilities should identify the host")
+      array(body.capabilities)
+      check(
+        body.capabilities.some((entry) => isRecord(entry) && entry.id === "external-app" && entry.status === "supported"),
+        "ucs capabilities should advertise external-app support",
+      )
+    }),
+  http.protected
+    .get("/ucs/topology", "ucs.topology")
+    .seeded((ctx) => ctx.session({ title: "UCS topology session" }))
+    .json(200, (body, ctx) => {
+      object(body)
+      object(body.location)
+      check(body.location.directory === ctx.directory, "ucs topology should route to the scenario directory")
+      array(body.entries)
+      check(
+        body.entries.some((entry) => isRecord(entry) && entry.id === ctx.state.id && entry.role === "primary"),
+        "ucs topology should list the seeded session as a primary entry",
+      )
+      check(body.activeSessionCount === 0, "ucs topology should count only non-idle sessions as active")
+    }),
+  http.protected.get("/ucs/projects", "ucs.projects").json(200, (body, ctx) => {
+    array(body)
+    check(isRecord(body[0]) && body[0].worktree === ctx.directory, "ucs projects should expose the routed project")
+  }),
+  http.protected
+    .get("/ucs/work", "ucs.work")
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        yield* ctx.file(
+          ".omo/boulder.json",
+          JSON.stringify({
+            version: 1,
+            taskGoal: "exercise work state",
+            currentStepId: "step-1",
+            steps: [{ status: "completed" }, { status: "pending" }],
+          }),
+        )
+        yield* ctx.file(".omo/evidence/evidence.md", "evidence\n")
+      }),
+    )
+    .json(200, (body) => {
+      object(body)
+      object(body.boulder)
+      check(body.boulder.present === true, "ucs work should read the boulder file")
+      check(body.boulder.taskGoal === "exercise work state", "ucs work should surface the task goal")
+      check(body.boulder.totalSteps === 2, "ucs work should count boulder steps")
+      check(body.boulder.completedSteps === 1, "ucs work should count completed steps")
+      check(body.boulder.pendingSteps === 1, "ucs work should count pending steps")
+      check(body.evidenceCount === 1, "ucs work should count evidence files")
+      array(body.integrations)
+    }),
+  http.protected
+    .get("/ucs/sessions", "ucs.sessions")
+    .seeded((ctx) => ctx.session({ title: "UCS sessions row" }))
+    .json(200, (body, ctx) => {
+      object(body)
+      array(body.entries)
+      check(
+        body.entries.some((entry) => isRecord(entry) && entry.id === ctx.state.id),
+        "ucs sessions should list the seeded session",
+      )
+    }),
+  http.protected
+    .get("/ucs/events", "ucs.events")
+    .stream()
+    .status(
+      200,
+      (_ctx, result) =>
+        Effect.sync(() => {
+          check(result.contentType.includes("text/event-stream"), "ucs events should be an SSE stream")
+          check(result.text.includes("server.connected"), "ucs events should emit the initial connection event")
+        }),
+      "status",
+    ),
+  http.protected.get("/ucs/external-apps", "ucs.externalApps.list").json(200, (body) => {
+    object(body)
+    array(body.apps)
+    const unity = body.apps.find((entry) => isRecord(entry) && entry.appId === "unity")
+    check(isRecord(unity), "ucs external-apps should list the statically registered unity adapter")
+    check(
+      typeof unity.state === "string" && typeof unity.health === "string",
+      "ucs external-app rows should report state and health",
+    )
+  }),
+  http.protected
+    .get("/ucs/external-apps/{appId}/status", "ucs.externalApps.status.missing")
+    .at((ctx) => ({
+      path: route("/ucs/external-apps/{appId}/status", { appId: "httpapi-missing" }),
+      headers: ctx.headers(),
+    }))
+    .json(404, object, "status"),
+  http.protected
+    .get("/ucs/external-apps/{appId}/capabilities", "ucs.externalApps.capabilities.missing")
+    .at((ctx) => ({
+      path: route("/ucs/external-apps/{appId}/capabilities", { appId: "httpapi-missing" }),
+      headers: ctx.headers(),
+    }))
+    .json(404, object, "status"),
+  http.protected
+    .post("/ucs/external-apps/{appId}/connect", "ucs.externalApps.connect.missing")
+    .at((ctx) => ({
+      path: route("/ucs/external-apps/{appId}/connect", { appId: "httpapi-missing" }),
+      headers: ctx.headers(),
+      body: {},
+    }))
+    .json(404, object, "status"),
+  http.protected
+    .post("/ucs/external-apps/{appId}/checkpoints", "ucs.externalApps.checkpoint.missing")
+    .at((ctx) => ({
+      path: route("/ucs/external-apps/{appId}/checkpoints", { appId: "httpapi-missing" }),
+      headers: ctx.headers(),
+      body: { label: "before-edit" },
+    }))
+    .json(404, object, "status"),
+  http.protected
     .post("/global/upgrade", "global.upgrade")
     .global()
     .probe({ path: "/global/upgrade", body: { target: 1 } })
