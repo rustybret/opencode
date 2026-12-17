@@ -1,0 +1,44 @@
+name: smoke
+
+# Runs only on trusted pushes to the development branch. No pull_request or
+# pull_request_target: fork/PR code never executes on the self-hosted runner.
+on:
+  push:
+    branches: [fork/local]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    # Scale-set label served by the Cloudhome ARC runner.
+    runs-on: cloudhome-opencode
+    timeout-minutes: 90
+    steps:
+      # No external actions: this repository allows local actions only, so
+      # checkout is plain git against the public repository.
+      - name: Checkout
+        run: |
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "${GITHUB_SHA}"
+          git checkout -q --detach FETCH_HEAD
+      - name: Toolchain
+        run: bun --version
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Typecheck
+        working-directory: packages/opencode
+        run: bun typecheck
+      # Bounded route-coverage suite that ships with the CLI package: it
+      # exercises the Effect HttpApi against an isolated database.
+      - name: Tests (HTTP API surface)
+        working-directory: packages/opencode
+        run: bun run test:httpapi
+      - name: Build (single platform)
+        working-directory: packages/opencode
+        run: bun script/build.ts --single

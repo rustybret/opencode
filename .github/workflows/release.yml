@@ -1,0 +1,164 @@
+name: release
+
+# Fork release process: build the native binaries and attach them to a GitHub
+# Release. Upstream's release plumbing (npm, homebrew, AUR, docker, signing,
+# Cloudflare deploy) is not used by this fork. Tag-driven and never triggered
+# by pull_request, so fork/PR code cannot execute on the self-hosted runner.
+on:
+  push:
+    # "-fork" tags belong to Cloudhome's push lane, which owns its own
+    # v<VERSION>-fork release objects; this workflow owns plain v<VERSION>.
+    tags: ["v*", "!v*-fork"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to release (vX.Y.Z)
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  # Keyed by the tag being released, not the ref: a workflow_dispatch run
+  # (ref = branch) and a tag push (ref = tag) for the same tag would otherwise
+  # sit in different groups and race each other's uploads.
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: [self-hosted, cloudhome-opencode]
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      # No external actions: this repository allows local actions only, so
+      # checkout is plain git against the public repository.
+      - name: Checkout
+        run: |
+          git init -q .
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth 1 origin "refs/tags/${TAG}"
+          git checkout -q --detach FETCH_HEAD
+
+      - name: Toolchain
+        run: |
+          bun --version
+          # gh is the one tool the release build shells out to
+          # (packages/opencode/script/build.ts uploads the archives). The
+          # runner image is expected to ship it; install a pinned copy into
+          # the workspace when it does not so the release does not depend on
+          # image contents.
+          if ! command -v gh >/dev/null 2>&1; then
+            arch="$(uname -m)"
+            case "$arch" in
+              x86_64 | amd64) arch=amd64 ;;
+              aarch64 | arm64) arch=arm64 ;;
+            esac
+            version=2.63.2
+            curl -fsSL "https://github.com/cli/cli/releases/download/v${version}/gh_${version}_linux_${arch}.tar.gz" |
+              tar -xz -C "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/gh_${version}_linux_${arch}/bin" >> "$GITHUB_PATH"
+          fi
+          gh --version
+
+      - name: Verify tag matches package version
+        run: |
+          version="$(bun -e 'console.log((await Bun.file("packages/opencode/package.json").json()).version)')"
+          if [ "v${version}" != "$TAG" ]; then
+            echo "tag ${TAG} does not match packages/opencode version v${version}" >&2
+            exit 1
+          fi
+          echo "OPENCODE_VERSION=${version}" >> "$GITHUB_ENV"
+          echo "TAG_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      # The release tag can be recreated by a push while a build is running.
+      # Abort before building if it moved, instead of uploading binaries from
+      # an older commit into the recreated release.
+      - name: Verify tag has not moved
+        run: |
+          remote="$(git ls-remote origin "refs/tags/${TAG}^{}" | cut -f1)"
+          [ -n "$remote" ] || remote="$(git ls-remote origin "refs/tags/${TAG}" | cut -f1)"
+          if [ "$remote" != "$TAG_SHA" ]; then
+            echo "tag ${TAG} now points at ${remote:-<missing>}, checked out ${TAG_SHA}" >&2
+            exit 1
+          fi
+
+      # Draft first: assets are uploaded while the release is unpublished, and
+      # it only goes live once every platform archive is attached.
+      - name: Create draft release
+        run: |
+          # Only a genuine 404 means "absent": any other gh failure (auth,
+          # network, rate limit) must abort rather than fall through to create.
+          if draft="$(gh api "repos/${GH_REPO}/releases/tags/${TAG}" --jq .draft 2>&1)"; then
+            # Every upload resolves "$TAG" by name, so filling an already
+            # published release would mutate a live release mid-run. Only a
+            # draft is safe to receive assets.
+            if [ "$draft" != "true" ]; then
+              echo "release ${TAG} already exists and is published; refusing to upload into a live release" >&2
+              exit 1
+            fi
+          elif printf '%s\n' "$draft" | grep -q "HTTP 404"; then
+            gh release create "$TAG" --title "$TAG" --draft --generate-notes
+          else
+            printf '%s\n' "$draft" >&2
+            exit 1
+          fi
+          # Pin the release object: later gh calls resolve "$TAG" by name, so a
+          # release deleted and recreated mid-run would silently receive this
+          # run's assets. The id is re-checked before the build and again
+          # before publishing.
+          echo "RELEASE_ID=$(gh release view "$TAG" --json databaseId --jq .databaseId)" >> "$GITHUB_ENV"
+
+      # The Cloudhome push lane deletes and recreates the release object while
+      # leaving the tag ref in place, so the tag check above cannot see it.
+      # Fail before the long build if the object was already replaced.
+      - name: Verify release object
+        run: |
+          current="$(gh release view "$TAG" --json databaseId --jq .databaseId 2>/dev/null || true)"
+          if [ "$current" != "$RELEASE_ID" ]; then
+            echo "release for ${TAG} was replaced (expected id ${RELEASE_ID}, found ${current:-<missing>})" >&2
+            exit 1
+          fi
+
+      # OPENCODE_RELEASE makes build.ts archive each platform and upload it to
+      # the release; OPENCODE_VERSION pins the version to the tag instead of
+      # the "<version>+<hash>" development form.
+      - name: Build and upload binaries
+        env:
+          OPENCODE_RELEASE: "1"
+        run: |
+          rm -rf packages/opencode/dist
+          bun run build:all
+
+      - name: Upload checksums
+        run: |
+          cd packages/opencode/dist
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum ./*.tar.gz ./*.zip > SHA256SUMS
+          else
+            shasum -a 256 ./*.tar.gz ./*.zip > SHA256SUMS
+          fi
+          gh release upload "$TAG" SHA256SUMS --clobber
+
+      - name: Publish release
+        run: |
+          # Re-check both pins right before going live: the tag may have moved
+          # and the release object may have been replaced since the build.
+          remote="$(git ls-remote origin "refs/tags/${TAG}^{}" | cut -f1)"
+          [ -n "$remote" ] || remote="$(git ls-remote origin "refs/tags/${TAG}" | cut -f1)"
+          if [ "$remote" != "$TAG_SHA" ]; then
+            echo "tag ${TAG} now points at ${remote:-<missing>}, built from ${TAG_SHA}" >&2
+            exit 1
+          fi
+          current="$(gh release view "$TAG" --json databaseId --jq .databaseId 2>/dev/null || true)"
+          if [ "$current" != "$RELEASE_ID" ]; then
+            echo "release for ${TAG} was replaced (expected id ${RELEASE_ID}, found ${current:-<missing>})" >&2
+            exit 1
+          fi
+          gh release edit "$TAG" --draft=false
