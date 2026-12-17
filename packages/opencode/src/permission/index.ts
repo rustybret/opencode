@@ -70,9 +70,7 @@ const layer = Layer.effect(
       const { ruleset, ...request } = input
       let needsAsk = false
 
-      const relevantApproved = approved.filter(
-        (rule) => !rule.sessionID || rule.sessionID === request.sessionID,
-      )
+      const relevantApproved = approved.filter((rule) => !rule.sessionID || rule.sessionID === request.sessionID)
 
       for (const pattern of request.patterns) {
         const rule = evaluate(request.permission, pattern, ruleset, relevantApproved)
@@ -164,9 +162,7 @@ const layer = Layer.effect(
 
       for (const [id, item] of pending.entries()) {
         if (item.info.sessionID !== existing.info.sessionID) continue
-        const relevantApproved = approved.filter(
-          (rule) => !rule.sessionID || rule.sessionID === item.info.sessionID,
-        )
+        const relevantApproved = approved.filter((rule) => !rule.sessionID || rule.sessionID === item.info.sessionID)
         const ok = item.info.patterns.every(
           (pattern) => evaluate(item.info.permission, pattern, relevantApproved).action === "allow",
         )

@@ -1727,18 +1727,16 @@ const scenarios: Scenario[] = [
       },
       "status",
     ),
-  http.protected
-    .get("/ucs/capabilities", "ucs.capabilities")
-    .json(200, (body) => {
-      object(body)
-      check(body.schemaVersion === 1, "ucs capabilities should declare schema version 1")
-      check(body.host === "opencode", "ucs capabilities should identify the host")
-      array(body.capabilities)
-      check(
-        body.capabilities.some((entry) => isRecord(entry) && entry.id === "external-app" && entry.status === "supported"),
-        "ucs capabilities should advertise external-app support",
-      )
-    }),
+  http.protected.get("/ucs/capabilities", "ucs.capabilities").json(200, (body) => {
+    object(body)
+    check(body.schemaVersion === 1, "ucs capabilities should declare schema version 1")
+    check(body.host === "opencode", "ucs capabilities should identify the host")
+    array(body.capabilities)
+    check(
+      body.capabilities.some((entry) => isRecord(entry) && entry.id === "external-app" && entry.status === "supported"),
+      "ucs capabilities should advertise external-app support",
+    )
+  }),
   http.protected
     .get("/ucs/topology", "ucs.topology")
     .seeded((ctx) => ctx.session({ title: "UCS topology session" }))

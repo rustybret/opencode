@@ -203,11 +203,8 @@ function mergeWorkspaces(base: any, ours: any, theirs: any, rootPatchedDeps: Rec
       packages: Array.from(new Set([...(theirs?.packages ?? []), ...(ours?.packages ?? [])])),
     }
     if (theirs?.catalog || ours?.catalog || base?.catalog) {
-      merged.catalog = mergeDict(
-        base?.catalog,
-        ours?.catalog,
-        theirs?.catalog,
-        (k, b, o, t) => dependencyConflictResolver(k, b, o, t, rootPatchedDeps),
+      merged.catalog = mergeDict(base?.catalog, ours?.catalog, theirs?.catalog, (k, b, o, t) =>
+        dependencyConflictResolver(k, b, o, t, rootPatchedDeps),
       )
     }
     return merged

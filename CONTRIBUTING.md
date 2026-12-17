@@ -183,7 +183,7 @@ With that said, you may want to try these methods, as they might work for you.
 
 | Branch            | Purpose                                                                          |
 | ----------------- | -------------------------------------------------------------------------------- |
-| `opencode-mirror` | Clean fast-forward-only mirror of `upstream/v1`. Protected by git hooks.          |
+| `opencode-mirror` | Clean fast-forward-only mirror of `upstream/v1`. Protected by git hooks.         |
 | `fork/local`      | Customization layer, synced by merging `opencode-mirror` in. All work goes here. |
 
 ### Branch protection (local hooks)
