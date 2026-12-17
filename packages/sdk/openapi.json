@@ -19400,6 +19400,10 @@
         "required": ["content", "status", "priority"],
         "additionalProperties": false
       },
+      "PermissionScope": {
+        "type": "string",
+        "enum": ["session", "instance"]
+      },
       "SessionStatus": {
         "anyOf": [
           {
@@ -21851,6 +21855,9 @@
                         },
                         "required": ["messageID", "callID"],
                         "additionalProperties": false
+                      },
+                      "scope": {
+                        "$ref": "#/components/schemas/PermissionScope"
                       }
                     },
                     "required": ["id", "sessionID", "permission", "patterns", "metadata", "always"],
@@ -25229,6 +25236,9 @@
             },
             "required": ["messageID", "callID"],
             "additionalProperties": false
+          },
+          "scope": {
+            "$ref": "#/components/schemas/PermissionScope"
           }
         },
         "required": ["id", "sessionID", "permission", "patterns", "metadata", "always"],
@@ -35550,6 +35560,9 @@
                 },
                 "required": ["messageID", "callID"],
                 "additionalProperties": false
+              },
+              "scope": {
+                "$ref": "#/components/schemas/PermissionScope"
               }
             },
             "required": ["id", "sessionID", "permission", "patterns", "metadata", "always"],
@@ -39450,6 +39463,9 @@
                 },
                 "required": ["messageID", "callID"],
                 "additionalProperties": false
+              },
+              "scope": {
+                "$ref": "#/components/schemas/PermissionScope"
               }
             },
             "required": ["id", "sessionID", "permission", "patterns", "metadata", "always"],

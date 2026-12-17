@@ -675,6 +675,8 @@ export type Todo = {
   priority: string
 }
 
+export type PermissionScope = "session" | "instance"
+
 export type SessionStatus =
   | {
       type: "idle"
@@ -1394,6 +1396,7 @@ export type GlobalEvent = {
             messageID: string
             callID: string
           }
+          scope?: PermissionScope
         }
       }
     | {
@@ -2547,6 +2550,7 @@ export type PermissionRequest = {
     messageID: string
     callID: string
   }
+  scope?: PermissionScope
 }
 
 export type PermissionNotFoundError = {
@@ -5931,6 +5935,7 @@ export type PermissionAsked = {
       messageID: string
       callID: string
     }
+    scope?: PermissionScope
   }
 }
 
@@ -7210,6 +7215,7 @@ export type EventPermissionAsked = {
       messageID: string
       callID: string
     }
+    scope?: PermissionScope
   }
 }
 
