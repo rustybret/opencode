@@ -1,0 +1,49 @@
+{
+  "name": "opencode-schema-config-gate",
+  "version": "0.0.1-alpha.1",
+  "description": "Standalone OpenCode 1 plugin that gates chat.message submissions when JSON/JSONC configuration files fail schema or custom validation.",
+  "type": "module",
+  "main": "./dist/server.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "opencode-schema-config-gate": "./dist/setup.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js",
+      "default": "./dist/server.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "opencode": ">=1.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsgo --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "setup": "bun run src/setup.ts",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "peerDependencies": {
+    "@opencode-ai/plugin": ">=1.0.0"
+  },
+  "devDependencies": {
+    "@opencode-ai/plugin": "workspace:*",
+    "@types/bun": "catalog:",
+    "@types/node": "catalog:",
+    "@typescript/native-preview": "catalog:",
+    "typescript": "catalog:"
+  }
+}
