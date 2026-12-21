@@ -1103,6 +1103,9 @@ const layer = Layer.effect(
         const ctx = yield* InstanceState.context
         let structured: unknown
         let step = 0
+        let autoCompactions = 0
+        let lastCompactionUserID: MessageID | undefined
+        const MAX_AUTO_COMPACTIONS = 2
         const session = yield* sessions.get(sessionID).pipe(Effect.orDie)
 
         while (true) {
@@ -1178,11 +1181,29 @@ const layer = Layer.effect(
             continue
           }
 
+          if (lastCompactionUserID !== lastUser.id) {
+            lastCompactionUserID = lastUser.id
+            autoCompactions = 0
+          }
+
           if (
             lastFinished &&
             lastFinished.summary !== true &&
             (yield* compaction.isOverflow({ tokens: lastFinished.tokens, model }))
           ) {
+            if (autoCompactions >= MAX_AUTO_COMPACTIONS) {
+              const error = new SessionV1.ContextOverflowError({
+                message: `Context remains above model limit after ${autoCompactions} automatic compactions.`,
+              }).toObject()
+              yield* Effect.logWarning("auto-compaction circuit breaker tripped", {
+                "session.id": sessionID,
+                autoCompactions,
+              })
+              yield* events.publish(Session.Event.Error, { sessionID, error })
+              yield* status.set(sessionID, { type: "idle" })
+              break
+            }
+            autoCompactions++
             yield* compaction.create({ sessionID, agent: lastUser.agent, model: lastUser.model, auto: true })
             continue
           }
@@ -1417,11 +1438,14 @@ const layer = Layer.effect(
 
       const shellMatches = ConfigMarkdown.shell(template)
       if (shellMatches.length > 0) {
+        const ctx = yield* InstanceState.context
         const cfg = yield* config.get()
         const sh = Shell.preferred(cfg.shell)
         const results = yield* Effect.promise(() =>
           Promise.all(
-            shellMatches.map(async ([, cmd]) => (await Process.text([cmd], { shell: sh, nothrow: true })).text),
+            shellMatches.map(
+              async ([, cmd]) => (await Process.text([cmd], { shell: sh, cwd: ctx.directory, nothrow: true })).text,
+            ),
           ),
         )
         let index = 0
