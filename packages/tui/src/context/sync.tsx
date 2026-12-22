@@ -147,9 +147,56 @@ export const {
     const project = useProject()
     const sdk = useSDK()
 
+    const MAX_CACHED_SESSIONS = 12
     const fullSyncedSessions = new Set<string>()
+    const sessionAccessOrder: string[] = []
     const syncingSessions = new Map<string, Promise<void>>()
     const hydratingSessions = new Map<string, { messages: Set<string>; parts: Set<string> }>()
+
+    const recordSessionAccess = (sessionID: string) => {
+      const idx = sessionAccessOrder.indexOf(sessionID)
+      if (idx !== -1) sessionAccessOrder.splice(idx, 1)
+      sessionAccessOrder.push(sessionID)
+    }
+
+    const evictSessionData = (sessionID: string, removeStatus = false) => {
+      const msgs = store.message[sessionID]
+      fullSyncedSessions.delete(sessionID)
+      const idx = sessionAccessOrder.indexOf(sessionID)
+      if (idx !== -1) sessionAccessOrder.splice(idx, 1)
+      batch(() => {
+        setStore(
+          produce((draft) => {
+            if (msgs) {
+              for (const msg of msgs) delete draft.part[msg.id]
+            }
+            delete draft.message[sessionID]
+            delete draft.session_diff[sessionID]
+            if (removeStatus) {
+              delete draft.todo[sessionID]
+              delete draft.session_status[sessionID]
+              delete draft.permission[sessionID]
+              delete draft.question[sessionID]
+            }
+          }),
+        )
+      })
+    }
+
+    const trimSessionCache = (keepSessionID: string) => {
+      recordSessionAccess(keepSessionID)
+      while (sessionAccessOrder.length > MAX_CACHED_SESSIONS) {
+        const victim = sessionAccessOrder.find((id) => {
+          if (id === keepSessionID) return false
+          if (syncingSessions.has(id) || hydratingSessions.has(id)) return false
+          const status = store.session_status[id]
+          if (status && status.type !== "idle") return false
+          return true
+        })
+        if (!victim) break
+        evictSessionData(victim, false)
+      }
+    }
     const touchMessage = (sessionID: string, messageID: string) => {
       hydratingSessions.get(sessionID)?.messages.add(messageID)
     }
@@ -271,7 +318,8 @@ export const {
           break
 
         case "session.deleted": {
-          const result = search(store.session, event.properties.info.id, (s) => s.id)
+          const deletedID = event.properties.info.id
+          const result = search(store.session, deletedID, (s) => s.id)
           if (result.found) {
             setStore(
               "session",
@@ -280,6 +328,7 @@ export const {
               }),
             )
           }
+          evictSessionData(deletedID, true)
           break
         }
         case "session.updated": {
@@ -323,6 +372,7 @@ export const {
           const messages = store.message[event.properties.info.sessionID]
           if (!messages) {
             setStore("message", event.properties.info.sessionID, [event.properties.info])
+            trimSessionCache(event.properties.info.sessionID)
             break
           }
           const result = search(messages, messageKey(event.properties.info), messageKey)
@@ -361,15 +411,24 @@ export const {
         case "message.removed": {
           touchMessage(event.properties.sessionID, event.properties.messageID)
           const messages = store.message[event.properties.sessionID]
+          if (!messages) break
           const index = messages.findIndex((message) => message.id === event.properties.messageID)
           if (index !== -1) {
-            setStore(
-              "message",
-              event.properties.sessionID,
-              produce((draft) => {
-                draft.splice(index, 1)
-              }),
-            )
+            batch(() => {
+              setStore(
+                "message",
+                event.properties.sessionID,
+                produce((draft) => {
+                  draft.splice(index, 1)
+                }),
+              )
+              setStore(
+                "part",
+                produce((draft) => {
+                  delete draft[event.properties.messageID]
+                }),
+              )
+            })
           }
           break
         }
@@ -658,6 +717,7 @@ export const {
               }),
             )
             fullSyncedSessions.add(sessionID)
+            trimSessionCache(sessionID)
           })().finally(() => {
             syncingSessions.delete(sessionID)
             hydratingSessions.delete(sessionID)
