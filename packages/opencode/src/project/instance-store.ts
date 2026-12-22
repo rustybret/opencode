@@ -6,6 +6,7 @@ import { WorkspaceContext } from "@/control-plane/workspace-context"
 import { InstanceRef } from "@/effect/instance-ref"
 import { disposeInstance as runDisposers } from "@/effect/instance-registry"
 import { FSUtil } from "@opencode-ai/core/fs-util"
+import { existsSync, realpathSync } from "fs"
 import { Context, Deferred, Duration, Effect, Exit, Layer, Scope } from "effect"
 import { type InstanceContext } from "./instance-context"
 import { InstanceBootstrap } from "./bootstrap-service"
@@ -32,6 +33,28 @@ export const use = serviceUse(Service)
 
 interface Entry {
   readonly deferred: Deferred.Deferred<InstanceContext>
+  ctx?: InstanceContext
+  failed?: boolean
+  lastAccessed: number
+}
+
+const DEFAULT_IDLE_TTL_MS = 30 * 60 * 1000
+const DEFAULT_MAX_INSTANCES = 16
+const DEFAULT_REAP_INTERVAL_MS = 60 * 1000
+
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback
+}
+
+function canonicalizeDirectory(input: string): string {
+  const resolved = FSUtil.resolve(input)
+  try {
+    return realpathSync.native(resolved)
+  } catch {
+    return resolved
+  }
 }
 
 const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Service> = Layer.effect(
@@ -41,6 +64,9 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
     const bootstrap = yield* InstanceBootstrap.Service
     const scope = yield* Scope.Scope
     const cache = new Map<string, Entry>()
+    const idleTtlMs = parsePositiveInt(process.env.OPENCODE_INSTANCE_IDLE_TTL_MS, DEFAULT_IDLE_TTL_MS)
+    const maxInstances = parsePositiveInt(process.env.OPENCODE_INSTANCE_MAX_COUNT, DEFAULT_MAX_INSTANCES)
+    const reapIntervalMs = parsePositiveInt(process.env.OPENCODE_INSTANCE_REAP_INTERVAL_MS, DEFAULT_REAP_INTERVAL_MS)
 
     const boot = (input: LoadInput & { directory: string }) =>
       Effect.gen(function* () {
@@ -69,10 +95,15 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
         return true
       })
 
-    const completeLoad = (directory: string, input: LoadInput, entry: Entry) =>
+    const completeLoad = (key: string, input: LoadInput & { directory: string }, entry: Entry) =>
       Effect.gen(function* () {
-        const exit = yield* Effect.exit(boot({ ...input, directory }))
-        if (Exit.isFailure(exit)) yield* removeEntry(directory, entry)
+        const exit = yield* Effect.exit(boot(input))
+        if (Exit.isFailure(exit)) {
+          entry.failed = true
+          yield* removeEntry(key, entry)
+        } else {
+          entry.ctx = exit.value
+        }
         yield* Deferred.done(entry.deferred, exit).pipe(Effect.asVoid)
       })
 
@@ -105,18 +136,60 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
       return true
     })
 
+    const evictOverflow = Effect.fnUntraced(function* (keepKey?: string) {
+      if (cache.size <= maxInstances) return
+      const candidates: Array<{ key: string; entry: Entry; ctx: InstanceContext }> = []
+      for (const [key, entry] of cache.entries()) {
+        if (key === keepKey || !entry.ctx) continue
+        candidates.push({ key, entry, ctx: entry.ctx })
+      }
+      candidates.sort((a, b) => a.entry.lastAccessed - b.entry.lastAccessed)
+      const excess = cache.size - maxInstances
+      for (const victim of candidates.slice(0, Math.max(0, excess))) {
+        yield* disposeEntry(victim.key, victim.entry, victim.ctx).pipe(Effect.ignore)
+      }
+    })
+
+    const reapIdle = Effect.fnUntraced(function* () {
+      const now = Date.now()
+      const stale: Array<{ key: string; entry: Entry; ctx: InstanceContext }> = []
+      for (const [key, entry] of cache.entries()) {
+        if (entry.failed) {
+          yield* removeEntry(key, entry)
+          continue
+        }
+        if (!entry.ctx) continue
+        const expired = now - entry.lastAccessed >= idleTtlMs
+        const missing = !existsSync(entry.ctx.directory)
+        if (expired || missing) stale.push({ key, entry, ctx: entry.ctx })
+      }
+      for (const item of stale) {
+        yield* disposeEntry(item.key, item.entry, item.ctx).pipe(Effect.ignore)
+      }
+      yield* evictOverflow()
+    })
+
+    yield* Effect.forever(Effect.sleep(Duration.millis(reapIntervalMs)).pipe(Effect.andThen(reapIdle()))).pipe(
+      Effect.forkIn(scope),
+    )
+
     const load = (input: LoadInput): Effect.Effect<InstanceContext> => {
       const directory = FSUtil.resolve(input.directory)
+      const key = canonicalizeDirectory(directory)
       return Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const existing = cache.get(directory)
-          if (existing) return yield* restore(Deferred.await(existing.deferred))
+          const existing = cache.get(key)
+          if (existing) {
+            existing.lastAccessed = Date.now()
+            return yield* restore(Deferred.await(existing.deferred))
+          }
 
-          const entry: Entry = { deferred: Deferred.makeUnsafe<InstanceContext>() }
-          cache.set(directory, entry)
+          const entry: Entry = { deferred: Deferred.makeUnsafe<InstanceContext>(), lastAccessed: Date.now() }
+          cache.set(key, entry)
           yield* Effect.gen(function* () {
             yield* Effect.logInfo("creating instance", { directory: directory })
-            yield* completeLoad(directory, input, entry)
+            yield* completeLoad(key, { ...input, directory }, entry)
+            if (cache.size > maxInstances) yield* evictOverflow(key)
           }).pipe(Effect.forkIn(scope, { startImmediately: true }))
           return yield* restore(Deferred.await(entry.deferred))
         }),
@@ -125,19 +198,21 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
 
     const reload = (input: LoadInput): Effect.Effect<InstanceContext> => {
       const directory = FSUtil.resolve(input.directory)
+      const key = canonicalizeDirectory(directory)
       return Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
-          const previous = cache.get(directory)
-          const entry: Entry = { deferred: Deferred.makeUnsafe<InstanceContext>() }
-          cache.set(directory, entry)
+          const previous = cache.get(key)
+          const entry: Entry = { deferred: Deferred.makeUnsafe<InstanceContext>(), lastAccessed: Date.now() }
+          cache.set(key, entry)
           yield* Effect.gen(function* () {
             yield* Effect.logInfo("reloading instance", { directory: directory })
             if (previous) {
-              yield* Deferred.await(previous.deferred).pipe(Effect.ignore)
-              yield* Effect.promise(() => runDisposers(directory))
-              yield* emitDisposed({ directory, project: input.project?.id })
+              const prevExit = yield* Deferred.await(previous.deferred).pipe(Effect.exit)
+              const prevDir = Exit.isSuccess(prevExit) ? prevExit.value.directory : directory
+              yield* Effect.promise(() => runDisposers(prevDir))
+              yield* emitDisposed({ directory: prevDir, project: input.project?.id })
             }
-            yield* completeLoad(directory, input, entry)
+            yield* completeLoad(key, { ...input, directory }, entry)
           }).pipe(Effect.forkIn(scope, { startImmediately: true }))
           return yield* restore(Deferred.await(entry.deferred))
         }),
@@ -145,22 +220,23 @@ const layer: Layer.Layer<Service, never, Project.Service | InstanceBootstrap.Ser
     }
 
     const dispose = Effect.fn("InstanceStore.dispose")(function* (ctx: InstanceContext) {
-      const entry = cache.get(ctx.directory)
+      const key = canonicalizeDirectory(ctx.directory)
+      const entry = cache.get(key)
       if (!entry) return yield* disposeContext(ctx)
 
       const exit = yield* Deferred.await(entry.deferred).pipe(Effect.exit)
-      if (Exit.isFailure(exit)) return yield* removeEntry(ctx.directory, entry).pipe(Effect.asVoid)
+      if (Exit.isFailure(exit)) return yield* removeEntry(key, entry).pipe(Effect.asVoid)
       if (exit.value !== ctx) return
-      yield* disposeEntry(ctx.directory, entry, ctx).pipe(Effect.asVoid)
+      yield* disposeEntry(key, entry, ctx).pipe(Effect.asVoid)
     })
 
     const disposeDirectory = Effect.fn("InstanceStore.disposeDirectory")(function* (input: string) {
-      const directory = FSUtil.resolve(input)
-      const entry = cache.get(directory)
+      const key = canonicalizeDirectory(input)
+      const entry = cache.get(key)
       if (!entry) return
       const exit = yield* Deferred.await(entry.deferred).pipe(Effect.exit)
-      if (Exit.isFailure(exit)) return yield* removeEntry(directory, entry).pipe(Effect.asVoid)
-      yield* disposeEntry(directory, entry, exit.value).pipe(Effect.asVoid)
+      if (Exit.isFailure(exit)) return yield* removeEntry(key, entry).pipe(Effect.asVoid)
+      yield* disposeEntry(key, entry, exit.value).pipe(Effect.asVoid)
     })
 
     const disposeAllOnce = Effect.fnUntraced(function* () {

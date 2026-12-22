@@ -647,7 +647,53 @@ export function filterCompacted(msgs: Iterable<WithParts>) {
 }
 
 export const filterCompactedEffect = Effect.fnUntraced(function* (sessionID: SessionID) {
-  return filterCompacted(yield* stream(sessionID))
+  const size = 50
+  const collected = [] as WithParts[]
+  const completed = new Set<string>()
+  let retain: MessageID | undefined
+  let before: string | undefined
+  let done = false
+
+  while (!done) {
+    const next = yield* page({ sessionID, limit: size, before }).pipe(
+      Effect.catchIf(NotFoundError.isInstance, () =>
+        Effect.succeed({ items: [] as WithParts[], more: false, cursor: undefined }),
+      ),
+    )
+    if (next.items.length === 0) break
+    for (let i = next.items.length - 1; i >= 0; i--) {
+      const msg = next.items[i]
+      if (!msg) continue
+      collected.push(msg)
+      if (retain) {
+        if (msg.info.id === retain) {
+          done = true
+          break
+        }
+        continue
+      }
+      if (msg.info.role === "user" && completed.has(msg.info.id)) {
+        const part = msg.parts.find((item): item is CompactionPart => item.type === "compaction")
+        if (!part) continue
+        if (!part.tail_start_id) {
+          done = true
+          break
+        }
+        retain = part.tail_start_id
+        if (msg.info.id === retain) {
+          done = true
+          break
+        }
+        continue
+      }
+      if (msg.info.role === "assistant" && msg.info.summary && msg.info.finish && !msg.info.error)
+        completed.add(msg.info.parentID)
+    }
+    if (done || !next.more || !next.cursor) break
+    before = next.cursor
+  }
+
+  return filterCompacted(collected)
 })
 
 // filterCompacted reorders messages for model consumption

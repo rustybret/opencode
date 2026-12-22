@@ -1,3 +1,5 @@
+import { symlinkSync, unlinkSync } from "fs"
+import path from "path"
 import { describe, expect } from "bun:test"
 import { LayerNode } from "@opencode-ai/core/effect/layer-node"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
@@ -223,6 +225,34 @@ describe("InstanceStore", () => {
       yield* Effect.sync(release)
       yield* Effect.all([Fiber.join(first), Fiber.join(second)])
       expect(disposed).toEqual([dir])
+    }),
+  )
+
+  it.live("dedupes symlink aliases to the same real directory", () =>
+    Effect.gen(function* () {
+      const dir = yield* tmpdirScoped({ git: true })
+      const alias = path.join(path.dirname(dir), `${path.basename(dir)}-link`)
+      symlinkSync(dir, alias)
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          try {
+            unlinkSync(alias)
+          } catch {}
+        }),
+      )
+      const store = yield* InstanceStore.Service
+      let initialized = 0
+
+      yield* setBootstrap(
+        Effect.sync(() => {
+          initialized++
+        }),
+      )
+      const first = yield* store.load({ directory: dir })
+      const second = yield* store.load({ directory: alias })
+
+      expect(second).toBe(first)
+      expect(initialized).toBe(1)
     }),
   )
 
