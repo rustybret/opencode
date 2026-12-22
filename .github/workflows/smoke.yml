@@ -39,6 +39,6 @@ jobs:
       - name: Tests (HTTP API surface)
         working-directory: packages/opencode
         run: bun run test:httpapi
-      - name: Build (single platform)
+      - name: Build (all platforms)
         working-directory: packages/opencode
-        run: bun script/build.ts --single
+        run: bun script/build.ts

@@ -113,6 +113,7 @@ const layer = Layer.effect(
         reasoningMap: {},
       }
       let aborted = false
+      let toolStarted = false
 
       const parse = (e: unknown) =>
         MessageV2.fromError(e, {
@@ -332,6 +333,7 @@ const layer = Layer.effect(
             if (ctx.assistantMessage.summary) {
               throw new Error(`Tool call not allowed while generating summary: ${value.name}`)
             }
+            toolStarted = true
             yield* ensureToolCall(value)
             const input = isRecord(value.input) ? value.input : { value: value.input }
             yield* updateToolCall(value.id, (match) => ({
@@ -592,6 +594,7 @@ const layer = Layer.effect(
           const match = yield* readToolCall(toolCallID)
           if (!match) continue
           const part = match.part
+          if (part.state.status !== "pending" && part.state.status !== "running") continue
           const end = Date.now()
           const metadata = "metadata" in part.state && isRecord(part.state.metadata) ? part.state.metadata : {}
           yield* session.updatePart({
@@ -650,6 +653,7 @@ const layer = Layer.effect(
           yield* Effect.gen(function* () {
             ctx.currentText = undefined
             ctx.reasoningMap = {}
+            toolStarted = false
             yield* status.set(ctx.sessionID, { type: "busy" })
             const stream = llm.stream(streamInput)
 
@@ -674,6 +678,7 @@ const layer = Layer.effect(
             Effect.retry(
               SessionRetry.policy({
                 provider: input.model.providerID,
+                shouldRetry: () => !toolStarted,
                 parse,
                 set: (info) => {
                   return status.set(ctx.sessionID, {

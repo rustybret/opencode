@@ -203,14 +203,23 @@ for (const item of targets) {
   })
 
   // Embedding the bundle invalidates the linker's ad-hoc signature, and macOS 27+
-  // SIGKILLs binaries with invalid pages. Re-sign ad-hoc; release CI re-signs with Developer ID.
+  // SIGKILLs binaries with invalid pages. Re-sign with the best available signing
+  // identity (preferring the Apple developer distribution profile) and fall back
+  // to an ad-hoc signature when none is installed.
   if (item.os === "darwin" && process.platform === "darwin") {
     let signIdentity = process.env.CODESIGN_IDENTITY
     if (!signIdentity) {
       try {
         const out = await $`security find-identity -v -p codesigning`.quiet().nothrow().text()
-        const match = out.match(/"(Arcus Local Dev|LocalDeveloper|Apple Development:[^"]*)"/)
-        if (match) signIdentity = match[1]
+        const identities = [...out.matchAll(/"([^"]+)"/g)].map((match) => match[1])
+        const preferred = [
+          "Apple Distribution:",
+          "Developer ID Application:",
+          "Apple Development:",
+          "Arcus Local Dev",
+          "LocalDeveloper",
+        ]
+        signIdentity = preferred.map((prefix) => identities.find((identity) => identity.startsWith(prefix))).find(Boolean)
       } catch {}
     }
     signIdentity = signIdentity || "-"
