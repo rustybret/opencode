@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
-import type { AskInput, Hooks, PluginInput } from "@opencode-ai/plugin"
+import type { Hooks, PluginInput } from "@opencode-ai/plugin"
 import { createSchemaConfigGatePlugin, InvalidGateOptionsError } from "../src/index"
 
 const tempDirs: string[] = []
@@ -23,10 +23,6 @@ afterEach(async () => {
   }
 })
 
-type ChatMessageHook = NonNullable<Hooks["chat.message"]>
-type ChatMessageInput = Parameters<ChatMessageHook>[0]
-type ChatMessageOutput = Parameters<ChatMessageHook>[1]
-
 function makePluginInput(directory: string): PluginInput {
   return {
     directory,
@@ -41,13 +37,6 @@ function makePluginInput(directory: string): PluginInput {
   }
 }
 
-function makeChatOutput(): ChatMessageOutput {
-  return {
-    message: {} as ChatMessageOutput["message"],
-    parts: [],
-  }
-}
-
 describe("standalone OpenCode 1 plugin E2E", () => {
   it("resolves and executes the built dist/server.js entrypoint with inline local $schema", async () => {
     // Given: built package.json and dist/server.js entrypoint
@@ -58,7 +47,7 @@ describe("standalone OpenCode 1 plugin E2E", () => {
     }
     const serverExport = pkgJson.exports["./server"]?.import
     expect(serverExport).toBe("./dist/server.js")
-    expect(pkgJson.engines.opencode).toBe(">=1.0.0")
+    expect(pkgJson.engines.opencode).toBe(">=1.19.6 <2.0.0")
 
     const serverUrl = pathToFileURL(path.resolve(pkgDir, serverExport ?? "./dist/server.js")).href
     const loaded = (await import(serverUrl)) as {
@@ -79,26 +68,14 @@ describe("standalone OpenCode 1 plugin E2E", () => {
       `{ "$schema": "./local-schema.json", "provider": 123 }\n`,
     )
 
-    // When: OpenCode initializes the built server plugin and triggers chat.message
-    const hooks = await loaded.default.server(makePluginInput(dir), {
-      scope: "instance",
-    })
-    const askCalls: AskInput[] = []
-    await hooks["chat.message"]?.(
-      {
-        sessionID: "ses_e2e",
-        ask: async (req) => {
-          askCalls.push(req)
-        },
-      },
-      makeChatOutput(),
-    )
+    // When: OpenCode initializes the built server plugin and a mutating tool runs
+    const hooks = await loaded.default.server(makePluginInput(dir))
 
     // Then
     expect(loaded.default.id).toBe("opencode-schema-config-gate")
-    expect(askCalls).toHaveLength(1)
-    expect(askCalls[0]?.scope).toBe("instance")
-    expect(askCalls[0]?.patterns).toEqual(["opencode.jsonc:provider"])
+    await expect(
+      hooks["tool.execute.before"]!({ tool: "bash", sessionID: "ses_e2e", callID: "call" }, { args: {} }),
+    ).rejects.toThrow("opencode.jsonc at provider")
   })
 
   it("rejects malformed opencode.json plugin options with InvalidGateOptionsError", async () => {
@@ -112,38 +89,5 @@ describe("standalone OpenCode 1 plugin E2E", () => {
         scope: "invalid_scope",
       }),
     ).rejects.toBeInstanceOf(InvalidGateOptionsError)
-  })
-
-  it("supports custom validators and warn fallback when host lacks input.ask", async () => {
-    // Given
-    const dir = await createTempDir()
-    await writeFile(path.join(dir, "custom.json"), `{ "agents": [] }\n`)
-    const warnings: string[] = []
-    const plugin = createSchemaConfigGatePlugin({
-      missingAskBehavior: "warn",
-      onWarn: (msg) => warnings.push(msg),
-      targets: [
-        {
-          path: "custom.json",
-          validate: () => [
-            {
-              target: "custom.json",
-              path: "agents",
-              code: "custom_validation",
-              message: "At least one agent must be configured",
-            },
-          ],
-        },
-      ],
-    })
-    const hooks = await plugin(makePluginInput(dir))
-    const legacyInput = { sessionID: "ses_warn" } as unknown as ChatMessageInput
-
-    // When
-    await hooks["chat.message"]?.(legacyInput, makeChatOutput())
-
-    // Then
-    expect(warnings).toHaveLength(1)
-    expect(warnings[0]).toContain("config_schema_gate")
   })
 })

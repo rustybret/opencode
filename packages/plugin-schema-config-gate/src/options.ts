@@ -1,19 +1,7 @@
 import { z } from "zod"
-import {
-  InvalidGateOptionsError,
-  MISSING_ASK_BEHAVIORS,
-  PERMISSION_SCOPES,
-  type ConfigTarget,
-  type MissingAskBehavior,
-  type PermissionScope,
-  type ResolvedGateConfig,
-  type SchemaConfigGateOptions,
-} from "./types.js"
+import { InvalidGateOptionsError, type ConfigTarget, type ResolvedGateConfig, type SchemaConfigGateOptions } from "./types.js"
 
 export const DEFAULT_PERMISSION = "config_schema_gate"
-export const DEFAULT_SCOPE: PermissionScope = "session"
-export const DEFAULT_ALWAYS = ["*"] as const
-export const DEFAULT_MISSING_ASK_BEHAVIOR: MissingAskBehavior = "throw"
 
 export const DEFAULT_DISCOVERY_TARGETS: readonly ConfigTarget[] = [
   { path: "opencode.json" },
@@ -36,9 +24,6 @@ const rawTargetSchema = z
 const rawOptionsSchema = z
   .object({
     permission: z.string().min(1).optional(),
-    scope: z.enum(PERMISSION_SCOPES).optional(),
-    always: z.array(z.string().min(1)).min(1).optional(),
-    missingAskBehavior: z.enum(MISSING_ASK_BEHAVIORS).optional(),
     targets: z.array(rawTargetSchema).optional(),
   })
   .strict()
@@ -59,9 +44,6 @@ function toConfigTarget(raw: z.infer<typeof rawTargetSchema>): ConfigTarget {
 export function resolveGateOptions(options?: SchemaConfigGateOptions): ResolvedGateConfig {
   return {
     permission: options?.permission ?? DEFAULT_PERMISSION,
-    scope: options?.scope ?? DEFAULT_SCOPE,
-    always: options?.always ?? DEFAULT_ALWAYS,
-    missingAskBehavior: options?.missingAskBehavior ?? DEFAULT_MISSING_ASK_BEHAVIOR,
     targets: options?.targets ?? DEFAULT_DISCOVERY_TARGETS,
     onWarn: options?.onWarn ?? defaultWarn,
   }
@@ -84,9 +66,6 @@ export function parseRawPluginOptions(raw: unknown): ResolvedGateConfig {
   const data = parsed.data
   return resolveGateOptions({
     ...(data.permission !== undefined ? { permission: data.permission } : {}),
-    ...(data.scope !== undefined ? { scope: data.scope } : {}),
-    ...(data.always !== undefined ? { always: data.always } : {}),
-    ...(data.missingAskBehavior !== undefined ? { missingAskBehavior: data.missingAskBehavior } : {}),
     ...(data.targets !== undefined ? { targets: data.targets.map(toConfigTarget) } : {}),
   })
 }

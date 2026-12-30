@@ -1,247 +1,117 @@
 import { afterEach, describe, expect, it } from "bun:test"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
-import type { AskInput, Hooks, PluginInput } from "@opencode-ai/plugin"
-import { z } from "zod"
-import pluginModule, {
-  createSchemaConfigGatePlugin,
-  MissingAskCapabilityError,
-  PLUGIN_ID,
-} from "../src/index"
+import type { Hooks, PluginInput, ToolContext } from "@opencode-ai/plugin"
+import pluginModule, { APPROVE_TOOL_ID, createSchemaConfigGatePlugin, PLUGIN_ID } from "../src/index"
 
 const tempDirs: string[] = []
 
-async function createTempDir(): Promise<string> {
-  const dir = await mkdtemp(path.join(tmpdir(), "opencode-schema-gate-"))
-  tempDirs.push(dir)
-  return dir
-}
-
 afterEach(async () => {
-  while (tempDirs.length > 0) {
-    const dir = tempDirs.pop()
-    if (dir) {
-      await rm(dir, { recursive: true, force: true })
-    }
-  }
+  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
-function makePluginInput(directory: string): PluginInput {
-  return {
+async function setup(content: string) {
+  const directory = await mkdtemp(path.join(tmpdir(), "opencode-schema-gate-"))
+  tempDirs.push(directory)
+  await writeFile(path.join(directory, "app.json"), content)
+  const toasts: unknown[] = []
+  const hooks = await createSchemaConfigGatePlugin({ targets: [{ path: "app.json" }] })({
     directory,
-    worktree: directory,
-    serverUrl: new URL("http://localhost:4096"),
-    client: {} as PluginInput["client"],
-    project: {} as PluginInput["project"],
-    experimental_workspace: {
-      register() {},
-    },
-    $: undefined as unknown as PluginInput["$"],
-  }
+    client: { tui: { showToast: async (input: unknown) => toasts.push(input) } },
+  } as unknown as PluginInput)
+  return { directory, hooks, toasts }
 }
 
-type ChatMessageHook = NonNullable<Hooks["chat.message"]>
-type ChatMessageInput = Parameters<ChatMessageHook>[0]
-type ChatMessageOutput = Parameters<ChatMessageHook>[1]
+async function send(hooks: Hooks, sessionID = "ses_a") {
+  const output = { message: { id: "msg_1" }, parts: [{ id: "prt_1" }] } as unknown as Parameters<
+    NonNullable<Hooks["chat.message"]>
+  >[1]
+  await hooks["chat.message"]?.({ sessionID } as Parameters<NonNullable<Hooks["chat.message"]>>[0], output)
+  return output.parts
+}
 
-function makeChatOutput(): ChatMessageOutput {
-  return {
-    message: {} as ChatMessageOutput["message"],
-    parts: [],
-  }
+function run(hooks: Hooks, tool: string, args: unknown = {}, sessionID = "ses_a") {
+  return hooks["tool.execute.before"]!({ tool, sessionID, callID: "call" }, { args })
+}
+
+function approve(hooks: Hooks, ask: ToolContext["ask"], sessionID = "ses_a") {
+  return hooks.tool![APPROVE_TOOL_ID]!.execute({}, { sessionID, ask } as unknown as ToolContext)
 }
 
 describe("opencode-schema-config-gate plugin", () => {
-  it("exposes a valid OpenCode 1 PluginModule default export with id and server", () => {
-    // Given / When / Then
+  it("exposes a PluginModule default export", () => {
     expect(pluginModule.id).toBe(PLUGIN_ID)
     expect(typeof pluginModule.server).toBe("function")
   })
 
-  it("allows chat.message without prompting when all configured targets are valid", async () => {
-    // Given
-    const dir = await createTempDir()
-    await writeFile(path.join(dir, "config.jsonc"), `{ "model": "claude-sonnet" }\n`)
-    const askCalls: AskInput[] = []
-    const plugin = createSchemaConfigGatePlugin({
-      targets: [
-        {
-          path: "config.jsonc",
-          schema: z.object({ model: z.string().min(1) }).strict(),
-        },
-      ],
-    })
-    const hooks = await plugin(makePluginInput(dir))
-
-    // When
-    await hooks["chat.message"]?.(
-      {
-        sessionID: "ses_valid",
-        ask: async (req) => {
-          askCalls.push(req)
-        },
-      },
-      makeChatOutput(),
-    )
-
-    // Then
-    expect(askCalls).toEqual([])
+  it("stays out of the way when configuration is valid", async () => {
+    const { hooks, toasts } = await setup(`{ "ok": true }`)
+    expect(await send(hooks)).toHaveLength(1)
+    await run(hooks, "bash")
+    expect(toasts).toEqual([])
   })
 
-  it("prompts via input.ask with session scope and structured issues when validation fails", async () => {
-    // Given
-    const dir = await createTempDir()
-    await writeFile(
-      path.join(dir, "schema.json"),
-      JSON.stringify({
-        type: "object",
-        required: ["model"],
-        additionalProperties: false,
-        properties: { model: { type: "string" } },
-      }),
-    )
-    await writeFile(path.join(dir, "omo.jsonc"), `{ "unknownField": 42 }\n`)
-
-    const askCalls: AskInput[] = []
-    const hooks = await pluginModule.server(makePluginInput(dir), {
-      permission: "omo_config_schema",
-      targets: [{ path: "omo.jsonc", schemaPath: "schema.json" }],
-    })
-
-    // When
-    await hooks["chat.message"]?.(
-      {
-        sessionID: "ses_invalid",
-        ask: async (req) => {
-          askCalls.push(req)
-        },
-      },
-      makeChatOutput(),
-    )
-
-    // Then
-    expect(askCalls).toHaveLength(1)
-    const call = askCalls[0]
-    expect(call?.permission).toBe("omo_config_schema")
-    expect(call?.scope).toBe("session")
-    expect(call?.always).toEqual(["*"])
-    expect(call?.patterns).toEqual(["omo.jsonc:model", "omo.jsonc:unknownField"])
-    expect(call?.metadata["issueCount"]).toBe(2)
+  it("warns the user and the model without rejecting the message", async () => {
+    const { hooks, toasts } = await setup(`{ invalid`)
+    const parts = await send(hooks)
+    expect(parts).toHaveLength(2)
+    expect(parts[1]).toMatchObject({ synthetic: true, sessionID: "ses_a", messageID: "msg_1" })
+    expect(toasts).toHaveLength(1)
   })
 
-  it("propagates rejection from input.ask so OpenCode aborts pre-save persistence", async () => {
-    // Given
-    const dir = await createTempDir()
-    await writeFile(path.join(dir, "broken.jsonc"), `{ "broken": [1, 2 }`)
-    const plugin = createSchemaConfigGatePlugin({
-      targets: [{ path: "broken.jsonc" }],
-    })
-    const hooks = await plugin(makePluginInput(dir))
-
-    // When / Then
+  it("blocks mutating tools but allows reading and repairing the failing file", async () => {
+    const { directory, hooks } = await setup(`{ invalid`)
+    await expect(run(hooks, "bash")).rejects.toThrow("Blocked by")
+    await expect(run(hooks, "some_mcp_tool")).rejects.toThrow("Blocked by")
+    await expect(run(hooks, "write", { filePath: path.join(directory, "other.ts") })).rejects.toThrow("Blocked by")
+    await run(hooks, "read", { filePath: "app.json" })
+    await run(hooks, "edit", { filePath: path.join(directory, "app.json") })
+    await run(hooks, "apply_patch", { patchText: "*** Update File: app.json\n" })
     await expect(
-      hooks["chat.message"]?.(
-        {
-          sessionID: "ses_reject",
-          ask: async () => {
-            throw new Error("Permission rejected by user")
-          },
-        },
-        makeChatOutput(),
-      ),
-    ).rejects.toThrow("Permission rejected by user")
+      run(hooks, "apply_patch", { patchText: "*** Update File: app.json\n*** Add File: other.ts\n" }),
+    ).rejects.toThrow("Blocked by")
   })
 
-  it("clears the gate automatically on subsequent messages after the config file is fixed", async () => {
-    // Given
-    const dir = await createTempDir()
-    const configPath = path.join(dir, "app.json")
-    await writeFile(configPath, `{ "bad": true }\n`)
-    const askCalls: AskInput[] = []
-    const plugin = createSchemaConfigGatePlugin({
-      targets: [
-        {
-          path: "app.json",
-          schema: z.object({ ok: z.literal(true) }).strict(),
-        },
-      ],
-    })
-    const hooks = await plugin(makePluginInput(dir))
-
-    // When: first message hits invalid config, then user fixes file and sends second message
-    await hooks["chat.message"]?.(
-      {
-        sessionID: "ses_fix",
-        ask: async (req) => {
-          askCalls.push(req)
-        },
-      },
-      makeChatOutput(),
-    )
-    await writeFile(configPath, `{ "ok": true }\n`)
-    await hooks["chat.message"]?.(
-      {
-        sessionID: "ses_fix",
-        ask: async (req) => {
-          askCalls.push(req)
-        },
-      },
-      makeChatOutput(),
-    )
-
-    // Then
-    expect(askCalls).toHaveLength(1)
+  it("recognizes the failing file through a symlinked directory", async () => {
+    const { directory, hooks } = await setup(`{ invalid`)
+    const link = `${directory}-link`
+    await symlink(directory, link)
+    tempDirs.push(link)
+    await run(hooks, "write", { filePath: path.join(link, "app.json") })
+    await expect(run(hooks, "write", { filePath: path.join(link, "other.ts") })).rejects.toThrow("Blocked by")
   })
 
-  it("reports missing required config files and skips missing optional files", async () => {
-    // Given
-    const dir = await createTempDir()
-    const askCalls: AskInput[] = []
-    const plugin = createSchemaConfigGatePlugin({
-      targets: [
-        { path: "optional.jsonc", required: false },
-        { path: "required.jsonc", required: true },
-      ],
-    })
-    const hooks = await plugin(makePluginInput(dir))
+  it("unblocks only the approving session, and only after the user approves", async () => {
+    const { hooks } = await setup(`{ invalid`)
+    await expect(approve(hooks, async () => Promise.reject(new Error("rejected")))).rejects.toThrow("rejected")
+    await expect(run(hooks, "bash")).rejects.toThrow("Blocked by")
 
-    // When
-    await hooks["chat.message"]?.(
-      {
-        sessionID: "ses_missing",
-        ask: async (req) => {
-          askCalls.push(req)
-        },
-      },
-      makeChatOutput(),
-    )
-
-    // Then
-    expect(askCalls).toHaveLength(1)
-    expect(askCalls[0]?.patterns).toEqual(["required.jsonc:$"])
+    const asked: Parameters<ToolContext["ask"]>[0][] = []
+    await approve(hooks, async (request) => void asked.push(request))
+    expect(asked).toHaveLength(1)
+    expect(asked[0]?.always).toEqual(asked[0]?.patterns)
+    await run(hooks, "bash")
+    await expect(run(hooks, "bash", {}, "ses_b")).rejects.toThrow("Blocked by")
   })
 
-  it("handles hosts without chat.message input.ask according to missingAskBehavior", async () => {
-    // Given
-    const dir = await createTempDir()
-    await writeFile(path.join(dir, "bad.json"), "{ invalid")
-    const inputWithoutAsk = { sessionID: "ses_legacy" } as unknown as ChatMessageInput
+  it("clears the gate once the file is fixed", async () => {
+    const { directory, hooks } = await setup(`{ invalid`)
+    await expect(run(hooks, "bash")).rejects.toThrow("Blocked by")
+    await writeFile(path.join(directory, "app.json"), `{ "fixed": true }`)
+    await run(hooks, "bash")
+  })
 
-    const throwHooks = await createSchemaConfigGatePlugin({
-      targets: [{ path: "bad.json" }],
-      missingAskBehavior: "throw",
-    })(makePluginInput(dir))
+  it("defaults its permission to ask without overriding an explicit user setting", async () => {
+    const { hooks } = await setup(`{}`)
+    const fresh = { permission: "allow" } as unknown as Parameters<NonNullable<Hooks["config"]>>[0]
+    await hooks.config?.(fresh)
+    expect(fresh).toMatchObject({ permission: { "*": "allow", config_schema_gate: "ask" } })
 
-    const ignoreHooks = await createSchemaConfigGatePlugin({
-      targets: [{ path: "bad.json" }],
-      missingAskBehavior: "ignore",
-    })(makePluginInput(dir))
-
-    // When / Then
-    await expect(throwHooks["chat.message"]?.(inputWithoutAsk, makeChatOutput())).rejects.toBeInstanceOf(
-      MissingAskCapabilityError,
-    )
-    await expect(ignoreHooks["chat.message"]?.(inputWithoutAsk, makeChatOutput())).resolves.toBeUndefined()
+    const explicit = { permission: { config_schema_gate: "deny" } } as unknown as Parameters<
+      NonNullable<Hooks["config"]>
+    >[0]
+    await hooks.config?.(explicit)
+    expect(explicit).toMatchObject({ permission: { config_schema_gate: "deny" } })
   })
 })

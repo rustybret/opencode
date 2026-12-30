@@ -41,12 +41,6 @@ export const ISSUE_CODES = [
 
 export type IssueCode = (typeof ISSUE_CODES)[number]
 
-export const PERMISSION_SCOPES = ["session", "instance"] as const
-export type PermissionScope = (typeof PERMISSION_SCOPES)[number]
-
-export const MISSING_ASK_BEHAVIORS = ["throw", "warn", "ignore"] as const
-export type MissingAskBehavior = (typeof MISSING_ASK_BEHAVIORS)[number]
-
 export type ConfigValidationIssue = {
   readonly target: string
   readonly path: string
@@ -76,18 +70,12 @@ export type ConfigTarget = {
 
 export type SchemaConfigGateOptions = {
   readonly permission?: string
-  readonly scope?: PermissionScope
-  readonly always?: readonly string[]
-  readonly missingAskBehavior?: MissingAskBehavior
   readonly targets?: readonly ConfigTarget[]
   readonly onWarn?: (message: string) => void
 }
 
 export type ResolvedGateConfig = {
   readonly permission: string
-  readonly scope: PermissionScope
-  readonly always: readonly string[]
-  readonly missingAskBehavior: MissingAskBehavior
   readonly targets: readonly ConfigTarget[]
   readonly onWarn: (message: string) => void
 }
@@ -96,14 +84,5 @@ export class InvalidGateOptionsError extends Error {
   override readonly name = "InvalidGateOptionsError"
   constructor(readonly issues: readonly string[]) {
     super(`Invalid schema config gate options: ${issues.join("; ")}`)
-  }
-}
-
-export class MissingAskCapabilityError extends Error {
-  override readonly name = "MissingAskCapabilityError"
-  constructor(readonly permission: string, readonly issueCount: number) {
-    super(
-      `OpenCode host does not expose chat.message input.ask() required for permission "${permission}" (${issueCount} config issue(s) found)`,
-    )
   }
 }

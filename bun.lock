@@ -744,7 +744,7 @@
     },
     "packages/plugin-schema-config-gate": {
       "name": "opencode-schema-config-gate",
-      "version": "0.0.1-alpha.1",
+      "version": "0.0.1-alpha.2",
       "bin": {
         "opencode-schema-config-gate": "./dist/setup.js",
       },
@@ -759,7 +759,7 @@
         "typescript": "catalog:",
       },
       "peerDependencies": {
-        "@opencode-ai/plugin": ">=1.0.0",
+        "@opencode-ai/plugin": ">=1.19.6 <2.0.0",
       },
     },
     "packages/protocol": {

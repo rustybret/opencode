@@ -1,25 +1,35 @@
 # `opencode-schema-config-gate`
 
-Standalone OpenCode 1 server plugin that gates `chat.message` prompt submission when JSON/JSONC configuration files fail syntax, JSON Schema, Zod, or custom validation.
+Server plugin for stock OpenCode 1.x (`>=1.19.6 <2`). While a JSON/JSONC configuration file fails syntax, JSON Schema, Zod, or custom validation, it blocks tools that change things until the file is fixed or you approve continuing.
 
-When validation fails, the plugin calls `input.ask(...)` inside `chat.message` before the user message is persisted to SQLite or sent to an LLM. Approving with `"always"` defaults to `scope: "session"` so consent stays isolated to the active session; rejecting or cancelling aborts pre-save.
+## How it works
 
-## Installation & Configuration
+- **On each message:** a warning toast is shown and the errors are added to the conversation, so the model knows about them. The message itself is not rejected.
+- **On each tool call:** everything except `read`, `glob`, `grep`, `list`, `question` and the todo tools is blocked. `edit`, `write` and `apply_patch` are allowed when they only touch failing-config targets.
+- **To continue anyway:** the model calls `config_gate_approve`, which opens OpenCode's permission prompt. Approval covers that session and that set of errors. A new error asks again.
+- **Once fixed:** the gate opens by itself. Files are re-read when `mtime` or size changes.
 
-### Zero-code `opencode.json` setup
+The plugin sets the `config_schema_gate` permission to `ask` unless you set it yourself, so a global `"permission": "allow"` does not approve it silently. A wildcard `allow` in an individual agent's permissions can still skip the prompt.
 
-Load from a published package or directly from this repository path:
+This is a guard against working on top of a broken configuration, not a security boundary. Shell commands you type yourself are not gated.
+
+## Installation
+
+Install the release tarball into a directory of your choice:
+
+```bash
+mkdir -p ~/.config/opencode/vendor && cd ~/.config/opencode/vendor
+bun add https://github.com/rustybret/opencode/releases/download/opencode-schema-config-gate-v0.0.1-alpha.2/opencode-schema-config-gate-0.0.1-alpha.2.tgz
+```
+
+Then point `opencode.json` at the installed folder, using its full path:
 
 ```jsonc
 {
   "plugin": [
     [
-      "opencode-schema-config-gate",
+      "file:///home/you/.config/opencode/vendor/node_modules/opencode-schema-config-gate",
       {
-        "permission": "config_schema_gate",
-        "scope": "session",
-        "always": ["*"],
-        "missingAskBehavior": "throw",
         "targets": [
           {
             "path": ".opencode/oh-my-opencode.jsonc",
@@ -33,15 +43,7 @@ Load from a published package or directly from this repository path:
 }
 ```
 
-For local development from this monorepo, point directly to the package directory:
-
-```jsonc
-{
-  "plugin": ["./packages/plugin-schema-config-gate"]
-}
-```
-
-When `targets` is omitted, the plugin auto-checks existing `opencode.json`, `opencode.jsonc`, `.opencode/opencode.json(c)`, and `.opencode/oh-my-opencode.json(c)` files for valid JSONC syntax and any local `"$schema"` file references.
+When `targets` is omitted, the plugin checks existing `opencode.json(c)`, `.opencode/opencode.json(c)` and `.opencode/oh-my-opencode.json(c)` files for valid JSONC and any local `"$schema"` reference. OpenCode refuses to start on an invalid `opencode.json` of its own, so the gate is mainly useful for other configuration files and stricter schemas.
 
 ### Programmatic usage (Zod or custom validators)
 
@@ -49,23 +51,10 @@ When `targets` is omitted, the plugin auto-checks existing `opencode.json`, `ope
 import { z } from "zod"
 import { createSchemaConfigGatePlugin } from "opencode-schema-config-gate"
 
-const configSchema = z
-  .object({
-    model: z.string().min(1),
-  })
-  .strict()
-
 export default {
   id: "my-config-gate",
   server: createSchemaConfigGatePlugin({
-    permission: "my_config_schema",
-    scope: "session",
-    targets: [
-      {
-        path: ".opencode/my-config.jsonc",
-        schema: configSchema,
-      },
-    ],
+    targets: [{ path: ".opencode/my-config.jsonc", schema: z.object({ model: z.string().min(1) }).strict() }],
   }),
 }
 ```
@@ -74,11 +63,8 @@ export default {
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `permission` | `string` | `"config_schema_gate"` | Permission name passed to `input.ask(...)`. |
-| `scope` | `"session" \| "instance"` | `"session"` | Scope for `"always"` approvals. |
-| `always` | `readonly string[]` | `["*"]` | Approval patterns recorded when the user replies `"always"`. |
-| `missingAskBehavior` | `"throw" \| "warn" \| "ignore"` | `"throw"` | Behavior if the OpenCode host does not expose `chat.message` `input.ask()`. |
-| `targets` | `readonly ConfigTarget[]` | Standard OpenCode/OMO paths | Config files to validate. Files are re-validated automatically when `mtime` or `size` changes. |
+| `permission` | `string` | `"config_schema_gate"` | Permission name used for the approval prompt. |
+| `targets` | `readonly ConfigTarget[]` | Standard OpenCode/OMO paths | Config files to validate. |
 
 ## Offline Setup Script (Full Config Chain Discovery)
 
@@ -92,9 +78,9 @@ bun run --cwd packages/plugin-schema-config-gate setup --cwd /path/to/project --
 
 When published or linked, the binary is also exposed as `opencode-schema-config-gate`. Both `path` and `schemaPath` in `targets` expand leading `~/` and `$ENV_VAR` / `${ENV_VAR}` references (such as `$XDG_CONFIG_HOME` and `$HOME`).
 
-## Host Requirements
+## Host requirements
 
-Requires an OpenCode 1 host exposing `chat.message` `input.ask(AskInput)` with `PermissionScope` (`"session" | "instance"`). See `docs/reference/schema-config-errors-gate.md` for the host contract.
+Verified against stock OpenCode `1.19.6`, using only public 1.x plugin hooks: `config`, `chat.message`, `tool.execute.before` and `tool`.
 
 ## Development
 

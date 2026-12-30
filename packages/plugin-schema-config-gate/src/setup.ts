@@ -4,12 +4,7 @@ import { writeFile } from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
 import { discoverConfigChain } from "./discovery.js"
-import {
-  DEFAULT_ALWAYS,
-  DEFAULT_MISSING_ASK_BEHAVIOR,
-  DEFAULT_PERMISSION,
-  DEFAULT_SCOPE,
-} from "./options.js"
+import { DEFAULT_PERMISSION } from "./options.js"
 
 const execFileAsync = promisify(execFile)
 
@@ -80,9 +75,6 @@ async function main(): Promise<void> {
 
   const generatedOptions = {
     permission: DEFAULT_PERMISSION,
-    scope: DEFAULT_SCOPE,
-    always: [...DEFAULT_ALWAYS],
-    missingAskBehavior: DEFAULT_MISSING_ASK_BEHAVIOR,
     targets: report.targets,
   }
 
